@@ -123,9 +123,65 @@ function registerRoutes() {
   app.post("/auth/login", async (req, res) => {
     const { email, password } = req.body || {};
     const user = email ? await users.findOne({ email: email.toLowerCase() }) : null;
+    if (user && !user.password)
+      return res.status(401).send({ message: "Ei account Google diye khola, Google diye login koro" });
     if (!user || hashPassword(password || "", user.salt) !== user.password)
       return res.status(401).send({ message: "Email ba password vul" });
     res.send({ token: makeToken(user), user: { id: String(user._id), name: user.name, email: user.email } });
+  });
+
+
+  // ---------- Google login ----------
+  // Client Google theke ID token (credential) pathay, amra Google diye verify kori.
+  // GOOGLE_CLIENT_ID env lagbe (client er NEXT_PUBLIC_GOOGLE_CLIENT_ID er same value).
+  app.post("/auth/google", async (req, res) => {
+    const credential = req.body?.credential;
+    if (!credential) return res.status(400).send({ message: "Google credential dao" });
+    if (!process.env.GOOGLE_CLIENT_ID)
+      return res.status(503).send({ message: "Google login setup baki ache" });
+    let info;
+    try {
+      const r = await fetch(
+        "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(credential)
+      );
+      if (!r.ok) return res.status(401).send({ message: "Google login verify hoy ni" });
+      info = await r.json();
+    } catch {
+      return res.status(502).send({ message: "Google er sathe connect hoy ni, abar try koro" });
+    }
+    // Token ta amader app er jonnoi kina + email verified kina check
+    if (
+      info.aud !== process.env.GOOGLE_CLIENT_ID ||
+      String(info.email_verified) !== "true" ||
+      !info.email ||
+      Number(info.exp) * 1000 < Date.now()
+    )
+      return res.status(401).send({ message: "Google login verify hoy ni" });
+
+    const email = info.email.toLowerCase();
+    let user = await users.findOne({ $or: [{ googleId: info.sub }, { email }] });
+    if (!user) {
+      user = {
+        name: info.name || email.split("@")[0],
+        email,
+        googleId: info.sub,
+        picture: info.picture || "",
+        provider: "google",
+        createdAt: new Date(),
+      };
+      const result = await users.insertOne(user);
+      user._id = result.insertedId;
+    } else if (!user.googleId) {
+      // Email account agei thakle Google ta link kore dao
+      await users.updateOne(
+        { _id: user._id },
+        { $set: { googleId: info.sub, picture: info.picture || user.picture || "" } }
+      );
+    }
+    res.send({
+      token: makeToken(user),
+      user: { id: String(user._id), name: user.name, email: user.email, picture: user.picture || info.picture || "" },
+    });
   });
 
   app.get("/auth/me", auth, (req, res) => res.send({ user: req.user }));
