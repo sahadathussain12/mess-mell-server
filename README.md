@@ -24,7 +24,13 @@ npm install
 npm start
 ```
 
-Create a `.env` file with your MongoDB URI before running.
+Create a `.env` file (see `.env.example`):
+
+```
+MONGO_URI=mongodb+srv://USER:PASSWORD@cluster.mongodb.net/?retryWrites=true&w=majority
+JWT_SECRET=ekta-lomba-secret-lekho
+PORT=5000
+```
 
 ---
 
