@@ -43,15 +43,30 @@ const oid = (id) => (ObjectId.isValid(id) ? new ObjectId(id) : null);
 const clean = (doc) => (doc ? { ...doc, _id: String(doc._id) } : doc);
 
 let db = null;
-async function connectDB() {
-  if (!process.env.MONGO_URI) throw new Error("MONGO_URI env nai");
-  const client = new MongoClient(process.env.MONGO_URI, {
-    serverSelectionTimeoutMS: 30000,
-    maxPoolSize: 10,
-  });
-  await client.connect();
-  db = client.db("mess-meal");
-  console.log("MongoDB connect hoyeche!");
+let users, messes, members, meals, expenses;
+let dbPromise = null;
+// Vercel serverless + local duitar jonnoi: prothom request e DB connect hobe, pore cache thakbe
+function connectDB() {
+  if (db) return Promise.resolve(db);
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      if (!process.env.MONGO_URI) throw new Error("MONGO_URI env nai");
+      const client = new MongoClient(process.env.MONGO_URI, {
+        serverSelectionTimeoutMS: 30000,
+        maxPoolSize: 10,
+      });
+      await client.connect();
+      db = client.db("mess-meal");
+      users = db.collection("users");
+      messes = db.collection("messes");
+      members = db.collection("members");
+      meals = db.collection("meals");
+      expenses = db.collection("expenses");
+      console.log("MongoDB connect hoyeche!");
+      return db;
+    })().catch((err) => { dbPromise = null; throw err; });
+  }
+  return dbPromise;
 }
 
 function auth(req, res, next) {
@@ -83,13 +98,12 @@ async function getMess(req, res, needManager) {
   return mess;
 }
 
-async function run() {
-  await connectDB();
-  const users = db.collection("users");
-  const messes = db.collection("messes");
-  const members = db.collection("members");
-  const meals = db.collection("meals");
-  const expenses = db.collection("expenses");
+function registerRoutes() {
+  // prottek request er age DB ready kina check
+  app.use(async (req, res, next) => {
+    try { await connectDB(); next(); }
+    catch (err) { res.status(503).send({ message: "Database connect hocche na: " + err.message }); }
+  });
 
   app.get("/", (req, res) => res.send("Mess Meal Server cholche!"));
 
@@ -267,6 +281,10 @@ async function run() {
   });
 }
 
-run().catch((err) => console.log("DB error:", err.message));
+registerRoutes();
 
-app.listen(port, () => console.log(`Server cholche: http://localhost:${port}`));
+// Local e chalale server start hobe, Vercel e app export hobe (serverless)
+if (require.main === module) {
+  app.listen(port, () => console.log(`Server cholche: http://localhost:${port}`));
+}
+module.exports = app;
